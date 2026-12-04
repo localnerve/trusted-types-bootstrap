@@ -89,7 +89,7 @@ function namedPolicyHooks (spec) {
  * @param {Object} [config] - Configuration.
  * @param {'auto'|Boolean} [config.enforce='auto'] - 'auto' (default): enforce only when a CSP meta tag (meta[http-equiv="Content-Security-Policy"]) is present, i.e. production builds. true/false override detection.
  * @param {Array<String>} [config.scriptURLOrigins] - Origins allowed by the default policy's createScriptURL. Default ['self'] (same-origin only).
- * @param {Object} [config.policies] - App-named policies to register alongside `default`. Keys must appear in the CSP trusted-types allowlist (computed by @localnerve/trusted-types-rules). Values: 'staticHtml' preset, a hooks object, or {hooks, helper}.
+ * @param {Object} [config.policies] - App-named policies to register alongside `default`. Keys must appear in the CSP trusted-types allowlist (computed by @localnerve/trusted-types-rules). Values: 'staticHtml' preset, a hooks object, or {hooks, helper}. helper(window, policy) runs in every environment; policy is the registered TrustedTypePolicy, or null when nothing was registered.
  * @param {Boolean} [config.logViolations=true] - console.warn on securitypolicyviolation events (development aid; cheap and the event never fires in healthy prod).
  * @param {Boolean} [config.shimWhenUnavailable=true] - Install the passthrough shim when the browser has no Trusted Types, so unconditional createPolicy calls never throw.
  */
@@ -116,24 +116,39 @@ export function bootstrapTrustedTypes (config = {}) {
     ));
   }
 
-  if (!shouldEnforce) return false; // passthrough (dev / no CSP meta): nothing to register
+  // Named-policy helpers always run, so an app's convenience globals exist in
+  // every environment. `policy` is the registered TrustedTypePolicy, or null
+  // when nothing was registered (dev / no CSP meta, or no Trusted Types) - the
+  // helper should then fall back to passing plain strings through.
+  const runHelpers = created => {
+    for (const [name, value] of Object.entries(policies)) {
+      const helper = typeof value === 'object' && value !== null ? value.helper : null;
+      if (typeof helper === 'function') helper(win, created.get(name) ?? null);
+    }
+  };
+
+  if (!shouldEnforce) { // passthrough (dev / no CSP meta): nothing to register
+    runHelpers(new Map());
+    return false;
+  }
 
   if (!hasTT) {
     // enforcing, but the browser has no Trusted Types (it ignores
     // require-trusted-types-for anyway): shim so unconditional createPolicy
     // calls elsewhere never throw and plain strings pass through as before.
     if (shimWhenUnavailable) shimTrustedTypes(win);
+    runHelpers(new Map());
     return false;
   }
 
   win.trustedTypes.createPolicy('default', defaultPolicyHooks({ scriptURLOrigins }));
 
+  const created = new Map();
   for (const [name, value] of Object.entries(policies)) {
     const hooks = typeof value === 'object' && value !== null ? value.hooks : value;
-    const helper = typeof value === 'object' && value !== null ? value.helper : null;
-    win.trustedTypes.createPolicy(name, namedPolicyHooks(hooks));
-    if (typeof helper === 'function') helper(win);
+    created.set(name, win.trustedTypes.createPolicy(name, namedPolicyHooks(hooks)));
   }
+  runHelpers(created);
 
   return true;
 }

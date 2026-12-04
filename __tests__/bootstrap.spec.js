@@ -104,12 +104,13 @@ describe('bootstrapTrustedTypes', () => {
     const { tt, policies } = makeFakeTT();
     global.window.trustedTypes = tt;
     let helperCalledWith = null;
+    let helperPolicy = null;
     assert.strictEqual(bootstrapTrustedTypes({
       policies: {
         'app-static': 'staticHtml',
         'custom': {
           hooks: { createHTML: s => 'CUSTOM:' + s },
-          helper: w => { helperCalledWith = w; }
+          helper: (w, policy) => { helperCalledWith = w; helperPolicy = policy; }
         }
       }
     }), true);
@@ -117,6 +118,20 @@ describe('bootstrapTrustedTypes', () => {
     assert.strictEqual(policies.get('app-static').createHTML('<i>x</i>'), '<i>x</i>'); // pass-through preset
     assert.strictEqual(policies.get('custom').createHTML('y'), 'CUSTOM:y');
     assert.strictEqual(helperCalledWith, global.window);
+    assert.strictEqual(helperPolicy.createHTML('z'), 'CUSTOM:z'); // the registered policy object
+  });
+
+  it('helper receives a null policy when nothing is registered (dev / no TT)', () => {
+    const calls = [];
+    const config = { policies: { custom: { hooks: { createHTML: s => s }, helper: (w, p) => calls.push(p) } } };
+
+    freshJSDOM('<!doctype html><html><body></body></html>'); // no CSP meta
+    assert.strictEqual(bootstrapTrustedTypes(config), false);
+
+    freshJSDOM('<!doctype html><html><head>' + CSP_META + '</head><body></body></html>'); // no TT: shim
+    assert.strictEqual(bootstrapTrustedTypes(config), false);
+
+    assert.deepStrictEqual(calls, [null, null]);
   });
 
   it('default policy createHTML escapes all six characters', () => {
