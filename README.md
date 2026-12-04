@@ -20,7 +20,7 @@ This package turns that boilerplate into a shared, parameterized export: **one i
 1. **Stop re-creating the same ~90-line inline bootstrap in every web app** — drift risk across projects, duplicated review effort
 2. **Zero cost for apps that don't need rich content** — the core escape guard + shim is a few KB and has no runtime dependencies
 3. **Opt-in sanitize tier** — DOMPurify-backed "allow some safe HTML" support lives in a separate entry point (`/sanitize`) that only lands in bundles of apps that import it
-4. **Compatible with computed allowlists** — named policies are declared at the call site (in your app's inline script), so [`@localnerve/trusted-types-rules`](https://github.com/localnerve/trusted-types-rules#readme) keeps detecting them via AST analysis for the CSP `trusted-types` directive — no special handling needed
+4. **Compatible with computed allowlists** — policies registered *by this package* live in `node_modules`, so a build-time scan of your sources cannot see them: list their names explicitly in the `policyNames` option of [`@localnerve/trusted-types-rules`](https://github.com/localnerve/trusted-types-rules#readme) (e.g. `['default', 'my-policy']`). Policies your own code creates with `trustedTypes.createPolicy(...)` are detected automatically
 5. **ESM-first, tree-shakeable** for bundlers (Rollup/webpack)
 
 ## Usage
@@ -51,8 +51,11 @@ bootstrapTrustedTypes({
   // policies: {
   //   'jam-app-static': {
   //     hooks: { createHTML: input => String(input) },
-  //     helper: w => {
-  //       w.trustedStaticHtml = html => w.trustedTypes.getPolicy('jam-app-static').createHTML(html);
+  //     helper: (w, policy) => {
+  //       // The Trusted Types API has no getPolicy(name); the registered policy
+  //       // is passed in here. It is null when nothing was registered (dev /
+  //       // no CSP meta / no Trusted Types) so fall back to plain strings.
+  //       w.trustedStaticHtml = html => policy ? policy.createHTML(html) : String(html);
   //     }
   //   }
   // },
@@ -91,7 +94,7 @@ Config options:
 * **policies** {Object} — app-named policies to register alongside `default`. Keys must appear in the CSP `trusted-types` allowlist. Values are one of:
   * `'staticHtml'` — pass-through preset: `createHTML` returns the input unchanged (author-controlled markup only; must never receive user-influenced data), plus a same-origin `createScriptURL`
   * an **hooks object** — `{ createHTML, createScriptURL, createScript }` passed straight to `trustedTypes.createPolicy`
-  * `{ hooks, helper }` — hooks as above, plus an optional `helper(window)` callback invoked after registration (e.g. to attach a convenience global)
+  * `{ hooks, helper }` — hooks as above, plus an optional `helper(window, policy)` callback (e.g. to attach a convenience global). It runs in every environment: `policy` is the registered `TrustedTypePolicy`, or `null` when nothing was registered (dev builds, or no Trusted Types), in which case pass plain strings through. The Trusted Types API cannot look a policy up by name (there is no `getPolicy`), so this is how to reach it.
 * **logViolations** {Boolean} — default `true`. `console.warn` on `securitypolicyviolation` events. Cheap development aid; the event never fires in a healthy prod environment.
 * **shimWhenUnavailable** {Boolean} — default `true`. When enforcing but the browser has no Trusted Types (it ignores `require-trusted-types-for` anyway), install the passthrough shim so unconditional `trustedTypes.createPolicy(...)` calls elsewhere never throw and plain strings pass through as before.
 
